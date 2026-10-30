@@ -22,7 +22,7 @@ private const val TOTAL_DEADLINE_MS = 30_000L
 
 // Identify the app, as polite API clients do. Name only: no URL or contact
 // that would tie requests to anyone.
-private const val USER_AGENT = "WeatherBalloon/1.2 (Android)"
+private const val USER_AGENT = "WeatherBalloon/1.3 (Android)"
 
 internal suspend fun httpGetJson(url: String): JSONObject =
     JSONObject(httpGetBytes(url, MAX_BODY_BYTES).decodeToString())

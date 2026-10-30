@@ -37,8 +37,8 @@ android {
         applicationId = "com.mesmerverse.weatherballoon"
         minSdk = 34
         targetSdk = 36
-        versionCode = 6
-        versionName = "1.2.1"
+        versionCode = 7
+        versionName = "1.3"
     }
 
     signingConfigs {

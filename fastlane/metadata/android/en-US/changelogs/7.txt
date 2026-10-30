@@ -1,0 +1,1 @@
+- Use your own Open-Meteo server: tap "Weather by Open-Meteo" at the bottom of the screen to choose the public instance or a self-hosted one (HTTPS only), with an optional separate server for place search.
