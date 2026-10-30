@@ -65,6 +65,7 @@ class MainActivity : ComponentActivity() {
                     onRequestPermission = {
                         permissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
                     },
+                    onSetServers = viewModel::setServers,
                 )
             }
         }

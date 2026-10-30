@@ -30,6 +30,9 @@ data class Settings(
     /** null = decide by locale; true = Fahrenheit, false = Celsius. */
     val fahrenheit: Boolean? = null,
     val recentPlaces: List<Place> = emptyList(),
+    /** Self-hosted Open-Meteo base URLs; null = the public instance. */
+    val forecastServer: String? = null,
+    val geocodingServer: String? = null,
 )
 
 data class CachedForecast(
@@ -46,6 +49,8 @@ class WeatherStore(private val context: Context) {
     private val pinnedLonKey = doublePreferencesKey("pinned_lon")
     private val fahrenheitKey = booleanPreferencesKey("fahrenheit")
     private val recentsKey = stringPreferencesKey("recent_places")
+    private val forecastServerKey = stringPreferencesKey("forecast_server")
+    private val geocodingServerKey = stringPreferencesKey("geocoding_server")
     private val cacheJsonKey = stringPreferencesKey("cache_json")
     private val cacheLabelKey = stringPreferencesKey("cache_label")
     private val cacheAtKey = longPreferencesKey("cache_at")
@@ -60,6 +65,11 @@ class WeatherStore(private val context: Context) {
             } else null,
             fahrenheit = prefs[fahrenheitKey],
             recentPlaces = prefs[recentsKey]?.let(::parsePlaces) ?: emptyList(),
+            // A stored value that no longer validates stays as-is and simply
+            // fails to fetch: silently falling back to the public server would
+            // send coordinates somewhere the user opted out of.
+            forecastServer = prefs[forecastServerKey]?.let { OpenMeteo.normalizeServer(it) ?: it },
+            geocodingServer = prefs[geocodingServerKey]?.let { OpenMeteo.normalizeServer(it) ?: it },
         )
     }.distinctUntilChanged()
 
@@ -90,6 +100,14 @@ class WeatherStore(private val context: Context) {
 
     suspend fun setFahrenheit(fahrenheit: Boolean) {
         context.dataStore.edit { it[fahrenheitKey] = fahrenheit }
+    }
+
+    /** null for either clears it back to the public instance. */
+    suspend fun setServers(forecast: String?, geocoding: String?) {
+        context.dataStore.edit { prefs ->
+            if (forecast != null) prefs[forecastServerKey] = forecast else prefs.remove(forecastServerKey)
+            if (geocoding != null) prefs[geocodingServerKey] = geocoding else prefs.remove(geocodingServerKey)
+        }
     }
 
     suspend fun cachedForecast(): CachedForecast? {

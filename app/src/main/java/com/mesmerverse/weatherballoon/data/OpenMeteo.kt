@@ -4,6 +4,7 @@ import com.mesmerverse.weatherballoon.net.httpGetJson
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.net.URI
 import java.net.URLEncoder
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -22,8 +23,41 @@ object OpenMeteo {
     /** Parsed forecast plus the raw payload so the last good response can be cached. */
     data class FetchResult(val forecast: Forecast, val rawJson: String)
 
-    suspend fun fetchForecast(lat: Double, lon: Double): FetchResult = withContext(Dispatchers.IO) {
-        val url = "https://api.open-meteo.com/v1/forecast" +
+    /** The public instances, used unless the user points the app at their own. */
+    const val PUBLIC_FORECAST_SERVER = "https://api.open-meteo.com"
+    const val PUBLIC_GEOCODING_SERVER = "https://geocoding-api.open-meteo.com"
+
+    /**
+     * Turns what the user typed into a server base URL (scheme, host, optional
+     * port and path prefix, no trailing slash), or null if it isn't usable.
+     * HTTPS only, like every other request; a pasted endpoint such as
+     * ".../v1/forecast" is trimmed back to its base. Query, fragment and
+     * user-info are rejected: we append our own query, and credentials in a
+     * URL would sit in the preferences file in plain text.
+     */
+    fun normalizeServer(input: String): String? {
+        val trimmed = input.trim().let { if ("://" in it) it else "https://$it" }
+        val uri = runCatching { URI(trimmed) }.getOrNull() ?: return null
+        if (!uri.scheme.equals("https", ignoreCase = true)) return null
+        val host = uri.host?.takeIf { it.isNotBlank() } ?: return null
+        if (uri.rawQuery != null || uri.rawFragment != null || uri.rawUserInfo != null) return null
+        if (uri.port != -1 && uri.port !in 1..65535) return null
+        val path = (uri.rawPath ?: "").trimEnd('/')
+            .removeSuffix("/v1/forecast").removeSuffix("/v1/search").removeSuffix("/v1").trimEnd('/')
+        val port = if (uri.port == -1) "" else ":${uri.port}"
+        return "https://${host.lowercase(Locale.ROOT)}$port$path"
+    }
+
+    /** Just the host, for labels ("via weather.example.com"). */
+    fun serverHost(server: String): String =
+        runCatching { URI(server).host }.getOrNull() ?: server
+
+    suspend fun fetchForecast(
+        lat: Double,
+        lon: Double,
+        server: String = PUBLIC_FORECAST_SERVER,
+    ): FetchResult = withContext(Dispatchers.IO) {
+        val url = "$server/v1/forecast" +
             "?latitude=${coordinate(lat)}&longitude=${coordinate(lon)}" +
             "&current=temperature_2m,apparent_temperature,relative_humidity_2m," +
             "weather_code,wind_speed_10m,is_day" +
@@ -150,8 +184,11 @@ object OpenMeteo {
     }
 
     /** City search via Open-Meteo's geocoding API. */
-    suspend fun geocode(query: String): List<Place> = withContext(Dispatchers.IO) {
-        val url = "https://geocoding-api.open-meteo.com/v1/search" +
+    suspend fun geocode(
+        query: String,
+        server: String = PUBLIC_GEOCODING_SERVER,
+    ): List<Place> = withContext(Dispatchers.IO) {
+        val url = "$server/v1/search" +
             "?name=${URLEncoder.encode(query.trim(), "UTF-8")}" +
             "&count=$MAX_SEARCH_RESULTS&language=${URLEncoder.encode(Locale.getDefault().language, "UTF-8")}" +
             "&format=json"

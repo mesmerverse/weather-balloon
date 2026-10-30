@@ -13,7 +13,10 @@ flanked by two bright companion spots.
 ## Privacy
 
 - Weather and place search come from [Open-Meteo](https://open-meteo.com)
-  (keyless, no account, no tracking).
+  (keyless, no account, no tracking). Tap the attribution at the bottom of
+  the screen to point the app at your own Open-Meteo server instead, with an
+  optional separate server for place search. HTTPS only, with a publicly
+  trusted certificate (a reverse proxy with Let's Encrypt works).
 - The radar card (US only, opened from the glyph under the halo) is NOAA
   NEXRAD imagery from the [Iowa Environmental Mesonet](https://mesonet.agron.iastate.edu),
   fetched only while the card is open. Tile requests carry no coordinates,

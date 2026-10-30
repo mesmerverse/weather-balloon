@@ -12,6 +12,7 @@ import com.mesmerverse.weatherballoon.data.RadarLoop
 import com.mesmerverse.weatherballoon.data.WeatherStore
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -55,6 +56,9 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
         val radarFailed: Boolean = false,
         /** Radar loop for the shown place; null until opened and loaded. */
         val radar: RadarLoop? = null,
+        /** Self-hosted Open-Meteo base URLs; null = the public instance. */
+        val forecastServer: String? = null,
+        val geocodingServer: String? = null,
     )
 
     private val store = WeatherStore(app)
@@ -91,13 +95,18 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
                             fahrenheit = settings.fahrenheit ?: localeFahrenheit(),
                             followingDevice = settings.pinnedPlace == null,
                             recentPlaces = settings.recentPlaces,
+                            forecastServer = settings.forecastServer,
+                            geocodingServer = settings.geocodingServer,
                         )
                     }
                 }
             }
-            // Refetch whenever the pinned place changes; also fires the first fetch.
+            // Refetch whenever the pinned place or forecast server changes;
+            // also fires the first fetch.
             launch {
-                store.settings.map { it.pinnedPlace }.distinctUntilChanged().collect { refresh() }
+                store.settings.map { it.pinnedPlace to it.forecastServer }
+                    .distinctUntilChanged()
+                    .collect { refresh() }
             }
         }
     }
@@ -112,11 +121,16 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
             }
             _state.update { it.copy(needsPermission = false, locationUnavailable = false) }
             onPlaceResolved(place)
-            runCatching { OpenMeteo.fetchForecast(place.lat, place.lon) }
+            val server = store.settings.first().forecastServer
+            runCatching {
+                OpenMeteo.fetchForecast(place.lat, place.lon, server ?: OpenMeteo.PUBLIC_FORECAST_SERVER)
+            }
                 .onSuccess { fetch ->
                     val now = System.currentTimeMillis()
                     // A failed save (disk full) only costs the offline copy.
                     runCatching { store.saveCache(fetch.rawJson, place.label, now) }
+                    // runCatching swallows cancellation; a newer refresh owns the state now.
+                    ensureActive()
                     _state.update {
                         it.copy(
                             loading = false,
@@ -128,17 +142,26 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
                         )
                     }
                 }
-                .onFailure {
+                .onFailure { e ->
+                    // Cancellation means a newer refresh took over; leave its state alone.
+                    if (e is kotlinx.coroutines.CancellationException) return@onFailure
                     _state.update { s ->
                         s.copy(
                             loading = false,
                             error = when {
+                                // A custom server that answers wrongly (bad path, 404)
+                                // looks the same as one that's down.
+                                s.forecast == null && server != null ->
+                                    "Couldn't load from ${OpenMeteo.serverHost(server)}. Check the server address, then pull down to retry."
                                 s.forecast == null ->
                                     "Couldn't reach Open-Meteo. Check your connection, then pull down to retry."
                                 // The place changed but the fetch for it failed;
                                 // the forecast on screen is still the old place's.
                                 s.placeLabel != place.label ->
                                     "Couldn't load ${place.label} — still showing ${s.placeLabel}"
+                                // A custom server can be down while the phone is online.
+                                server != null ->
+                                    "Couldn't load from ${OpenMeteo.serverHost(server)} — showing the last saved forecast"
                                 else -> "Offline — showing the last saved forecast"
                             },
                         )
@@ -228,6 +251,11 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { store.setFahrenheit(!_state.value.fahrenheit) }
     }
 
+    /** Already-normalized base URLs (see [OpenMeteo.normalizeServer]); null = public. */
+    fun setServers(forecast: String?, geocoding: String?) {
+        viewModelScope.launch { runCatching { store.setServers(forecast, geocoding) } }
+    }
+
     fun search(query: String) {
         searchJob?.cancel()
         if (query.trim().length < 2) {
@@ -237,7 +265,8 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
         searchJob = viewModelScope.launch {
             delay(300) // debounce keystrokes
             _state.update { it.copy(searching = true) }
-            val results = runCatching { OpenMeteo.geocode(query) }.getOrDefault(emptyList())
+            val server = _state.value.geocodingServer ?: OpenMeteo.PUBLIC_GEOCODING_SERVER
+            val results = runCatching { OpenMeteo.geocode(query, server) }.getOrDefault(emptyList())
             _state.update { it.copy(searchResults = results, searching = false) }
         }
     }

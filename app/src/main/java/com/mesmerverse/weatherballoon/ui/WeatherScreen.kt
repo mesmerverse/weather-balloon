@@ -64,7 +64,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -77,6 +76,7 @@ import com.mesmerverse.weatherballoon.data.CurrentConditions
 import com.mesmerverse.weatherballoon.data.DailyItem
 import com.mesmerverse.weatherballoon.data.Forecast
 import com.mesmerverse.weatherballoon.data.HourlyItem
+import com.mesmerverse.weatherballoon.data.OpenMeteo
 import com.mesmerverse.weatherballoon.ui.theme.SkyPalette
 import java.time.LocalDateTime
 import java.time.ZoneOffset
@@ -95,9 +95,11 @@ fun WeatherScreen(
     onToggleRadar: () -> Unit,
     onRetryRadar: () -> Unit,
     onRequestPermission: () -> Unit,
+    onSetServers: (forecast: String?, geocoding: String?) -> Unit,
 ) {
     val is24h = android.text.format.DateFormat.is24HourFormat(LocalContext.current)
     var sheetOpen by remember { mutableStateOf(false) }
+    var sourceSheetOpen by remember { mutableStateOf(false) }
 
     Box(
         Modifier
@@ -140,6 +142,7 @@ fun WeatherScreen(
                         forecast, state, palette, is24h,
                         onToggleRadar = onToggleRadar,
                         onRetryRadar = onRetryRadar,
+                        onOpenSource = { sourceSheetOpen = true },
                     )
                     state.loading -> Box(
                         Modifier.fillMaxWidth().height(480.dp),
@@ -162,6 +165,10 @@ fun WeatherScreen(
                         palette = palette,
                         onRefresh = onRefresh,
                         onSearch = { sheetOpen = true },
+                        // The footer only shows with a forecast; without this a
+                        // network that blocks the public server (or a broken
+                        // custom one) would leave no way to the setting.
+                        onOpenSource = { sourceSheetOpen = true },
                     )
                 }
             }
@@ -175,6 +182,15 @@ fun WeatherScreen(
                 onSearch = onSearch,
                 onPick = onPickPlace,
                 onFollowDevice = onFollowDevice,
+            )
+        }
+
+        if (sourceSheetOpen) {
+            SourceSheet(
+                state = state,
+                palette = palette,
+                onDismiss = { sourceSheetOpen = false },
+                onSave = onSetServers,
             )
         }
     }
@@ -272,6 +288,7 @@ private fun ForecastBody(
     is24h: Boolean,
     onToggleRadar: () -> Unit,
     onRetryRadar: () -> Unit,
+    onOpenSource: () -> Unit,
 ) {
     Hero(
         forecast, state.fahrenheit, palette, is24h,
@@ -330,11 +347,12 @@ private fun ForecastBody(
     SectionLabel("NEXT 7 DAYS", palette)
     DailyList(forecast, state.fahrenheit, palette, is24h, nowIso)
 
-    // CC-BY data: the attribution links to the source.
-    val uriHandler = LocalUriHandler.current
+    // CC-BY data: the attribution opens the source sheet, which credits and
+    // links Open-Meteo and holds the server choice.
     Text(
         buildString {
             append("Weather by Open-Meteo")
+            state.forecastServer?.let { append(" via ${OpenMeteo.serverHost(it)}") }
             state.fetchedAt?.let { append("  ·  updated ${updatedLabel(it, is24h)}") }
         },
         style = MaterialTheme.typography.bodySmall,
@@ -342,9 +360,7 @@ private fun ForecastBody(
         textAlign = TextAlign.Center,
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClickLabel = "Open open-meteo.com") {
-                uriHandler.openUri("https://open-meteo.com")
-            }
+            .clickable(onClickLabel = "Weather data source", onClick = onOpenSource)
             .padding(top = 28.dp, bottom = 24.dp),
     )
 }
@@ -861,6 +877,7 @@ private fun EmptyError(
     palette: SkyPalette,
     onRefresh: () -> Unit,
     onSearch: () -> Unit,
+    onOpenSource: () -> Unit,
 ) {
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 100.dp),
@@ -878,6 +895,9 @@ private fun EmptyError(
         }
         TextButton(onClick = onSearch) {
             Text("Search for a place", color = palette.dim)
+        }
+        TextButton(onClick = onOpenSource) {
+            Text("Weather data source", color = palette.dim)
         }
     }
 }
