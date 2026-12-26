@@ -4,12 +4,15 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.mesmerverse.weatherballoon.data.Forecast
+import com.mesmerverse.weatherballoon.data.ForecastRepository
 import com.mesmerverse.weatherballoon.data.IemRadar
 import com.mesmerverse.weatherballoon.data.LocationRepository
 import com.mesmerverse.weatherballoon.data.OpenMeteo
 import com.mesmerverse.weatherballoon.data.Place
 import com.mesmerverse.weatherballoon.data.RadarLoop
 import com.mesmerverse.weatherballoon.data.WeatherStore
+import com.mesmerverse.weatherballoon.ui.localeFahrenheit
+import com.mesmerverse.weatherballoon.widget.WeatherWidget
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -21,7 +24,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.util.Locale
 
 class WeatherViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -62,7 +64,7 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
     )
 
     private val store = WeatherStore(app)
-    private val locations = LocationRepository(app)
+    private val forecasts = ForecastRepository(store, LocationRepository(app))
 
     private val _state = MutableStateFlow(UiState(fahrenheit = localeFahrenheit()))
     val state: StateFlow<UiState> = _state.asStateFlow()
@@ -123,21 +125,19 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
             onPlaceResolved(place)
             val server = store.settings.first().forecastServer
             runCatching {
-                OpenMeteo.fetchForecast(place.lat, place.lon, server ?: OpenMeteo.PUBLIC_FORECAST_SERVER)
+                forecasts.fetchAndSave(place, server)
             }
-                .onSuccess { fetch ->
-                    val now = System.currentTimeMillis()
-                    // A failed save (disk full) only costs the offline copy.
-                    runCatching { store.saveCache(fetch.rawJson, place.label, now) }
+                .onSuccess { saved ->
                     // runCatching swallows cancellation; a newer refresh owns the state now.
                     ensureActive()
+                    WeatherWidget.updateAll(getApplication())
                     _state.update {
                         it.copy(
                             loading = false,
-                            forecast = fetch.forecast,
+                            forecast = saved.result.forecast,
                             placeLabel = place.label,
                             stale = false,
-                            fetchedAt = now,
+                            fetchedAt = saved.fetchedAt,
                             error = null,
                         )
                     }
@@ -248,7 +248,10 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun toggleUnit() {
-        viewModelScope.launch { store.setFahrenheit(!_state.value.fahrenheit) }
+        viewModelScope.launch {
+            store.setFahrenheit(!_state.value.fahrenheit)
+            WeatherWidget.updateAll(getApplication())
+        }
     }
 
     /** Already-normalized base URLs (see [OpenMeteo.normalizeServer]); null = public. */
@@ -271,26 +274,19 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private suspend fun resolvePlace(): Place? {
-        store.settings.first().pinnedPlace?.let { return it }
-        if (!locations.hasPermission()) {
+    private suspend fun resolvePlace(): Place? = when (val resolution = forecasts.resolvePlace()) {
+        is ForecastRepository.PlaceResolution.Resolved -> resolution.place
+        ForecastRepository.PlaceResolution.NeedsPermission -> {
             _state.update { it.copy(needsPermission = true) }
-            return null
+            null
         }
-        val (rawLat, rawLon) = locations.currentLocation() ?: run {
+        ForecastRepository.PlaceResolution.Unavailable -> {
             // Permission is granted but nothing produced a fix. Surface a
             // dedicated state (not a generic error) so the UI can point at the
             // place search and the platform-specific remedies.
             _state.update { it.copy(locationUnavailable = true) }
-            return null
+            null
         }
-        // Round to ~1 km here, before the fix reaches the geocoder (on most
-        // devices a network service) — not just before the Open-Meteo URL —
-        // so "coordinates are rounded before any request leaves the device"
-        // holds for every request.
-        val lat = roundCoordinate(rawLat)
-        val lon = roundCoordinate(rawLon)
-        return Place(locations.placeName(lat, lon) ?: "My location", lat, lon)
     }
 
     private companion object {
@@ -298,8 +294,4 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
         const val RADAR_FRESH_MS = 5 * 60_000L
     }
 
-    private fun roundCoordinate(value: Double): Double = Math.round(value * 100) / 100.0
-
-    private fun localeFahrenheit(): Boolean =
-        Locale.getDefault().country in setOf("US", "BS", "BZ", "KY", "PW", "LR", "MM")
 }

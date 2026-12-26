@@ -14,6 +14,17 @@ fun displayTemp(celsius: Double, fahrenheit: Boolean): Int =
 fun displayWind(kmh: Double, imperial: Boolean): String =
     if (imperial) "${(kmh * 0.621371).roundToInt()} mph" else "${kmh.roundToInt()} km/h"
 
+private val COMPASS_POINTS = listOf("N", "NE", "E", "SE", "S", "SW", "W", "NW")
+
+fun windDirection(degrees: Double): String {
+    val normalized = ((degrees % 360) + 360) % 360
+    return COMPASS_POINTS[((normalized / 45.0).roundToInt()) % COMPASS_POINTS.size]
+}
+
+/** Unit default where the device locale conventionally uses Fahrenheit. */
+fun localeFahrenheit(): Boolean =
+    Locale.getDefault().country in setOf("US", "BS", "BZ", "KY", "PW", "LR", "MM")
+
 fun displayPrecip(mm: Double, imperial: Boolean): String = when {
     imperial -> "%.1f in".format(mm / 25.4)
     mm < 1 -> "<1 mm"

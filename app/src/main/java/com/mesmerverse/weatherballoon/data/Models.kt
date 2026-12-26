@@ -26,6 +26,7 @@ data class CurrentConditions(
     val apparentC: Double,
     val humidity: Int,
     val windKmh: Double,
+    val windDirectionDeg: Double?,
     val code: Int,
     val isDay: Boolean,
 )

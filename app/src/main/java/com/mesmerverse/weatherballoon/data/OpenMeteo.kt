@@ -60,7 +60,7 @@ object OpenMeteo {
         val url = "$server/v1/forecast" +
             "?latitude=${coordinate(lat)}&longitude=${coordinate(lon)}" +
             "&current=temperature_2m,apparent_temperature,relative_humidity_2m," +
-            "weather_code,wind_speed_10m,is_day" +
+            "weather_code,wind_speed_10m,wind_direction_10m,is_day" +
             "&hourly=temperature_2m,weather_code,precipitation_probability,is_day" +
             "&daily=weather_code,temperature_2m_max,temperature_2m_min," +
             "precipitation_probability_max,precipitation_sum,wind_speed_10m_max," +
@@ -77,6 +77,9 @@ object OpenMeteo {
                 apparentC = plausible(c.getDouble("apparent_temperature"), FEELS_LIKE_C),
                 humidity = c.getInt("relative_humidity_2m").coerceIn(0, 100),
                 windKmh = plausible(c.getDouble("wind_speed_10m"), WIND_KMH),
+                windDirectionDeg = if (c.has("wind_direction_10m")) {
+                    plausible(c.getDouble("wind_direction_10m"), WIND_DIRECTION)
+                } else null,
                 code = c.getInt("weather_code"),
                 isDay = c.getInt("is_day") == 1,
             )
@@ -170,6 +173,7 @@ object OpenMeteo {
     private val TEMP_C = -100.0..70.0
     private val FEELS_LIKE_C = -120.0..90.0
     private val WIND_KMH = 0.0..500.0
+    private val WIND_DIRECTION = 0.0..360.0
     private val PRECIP_MM = 0.0..2_000.0
     private val UV_INDEX = 0.0..30.0
 
